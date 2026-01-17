@@ -143,7 +143,7 @@ export default function Instances() {
                     </div>
                   )}
 
-                  {instance.qrCode && instance.status === 'connecting' && (
+                  {instance.qrCode && (instance.status === 'connecting' || instance.status === 'qr_ready') && (
                     <div>
                       <p className="text-sm text-muted-foreground mb-2">Código QR</p>
                       <img

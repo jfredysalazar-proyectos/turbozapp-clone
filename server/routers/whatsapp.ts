@@ -24,25 +24,36 @@ export const whatsappRouter = router({
       try {
         const instanceId = nanoid();
         
-        const result = await createWhatsappInstance({
+        // Crear la instancia en la base de datos
+        await createWhatsappInstance({
           userId: ctx.user.id,
           instanceName: input.instanceName,
           instanceId: instanceId,
-          status: 'disconnected',
+          status: 'qr_ready',
         });
 
-        // Obtener el ID de la instancia creada
+        // Inicializar la instancia de WhatsApp (genera el QR)
+        const whatsappResult = await createWhatsAppInstance(ctx.user.id, input.instanceName);
+
+        // Obtener la instancia creada
         const instances = await getWhatsappInstancesByUserId(ctx.user.id);
         const newInstance = instances.find(i => i.instanceId === instanceId);
 
-        if (newInstance) {
-          // Inicializar la instancia de WhatsApp
-          await createWhatsAppInstance(ctx.user.id, input.instanceName);
+        if (newInstance && whatsappResult.success && whatsappResult.instance?.qrCode) {
+          // Actualizar la instancia con el QR generado
+          await updateWhatsappInstance(newInstance.id, {
+            qrCode: whatsappResult.instance.qrCode,
+            status: 'qr_ready',
+          });
         }
+
+        // Obtener la instancia actualizada
+        const updatedInstances = await getWhatsappInstancesByUserId(ctx.user.id);
+        const updatedInstance = updatedInstances.find(i => i.instanceId === instanceId);
 
         return {
           success: true,
-          instance: newInstance,
+          instance: updatedInstance,
         };
       } catch (error) {
         console.error('Error creating instance:', error);
