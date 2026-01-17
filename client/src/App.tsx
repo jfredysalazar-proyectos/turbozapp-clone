@@ -5,12 +5,30 @@ import { Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
+import Dashboard from "./pages/Dashboard";
+import Instances from "./pages/Instances";
+import Contacts from "./pages/Contacts";
+import Campaigns from "./pages/Campaigns";
+import AutoResponses from "./pages/AutoResponses";
+import Chatbots from "./pages/Chatbots";
+import FileManager from "./pages/FileManager";
+import Templates from "./pages/Templates";
+import APIManagement from "./pages/APIManagement";
 
 function Router() {
   // make sure to consider if you need authentication for certain routes
   return (
     <Switch>
       <Route path={"/"} component={Home} />
+      <Route path={"/dashboard"} component={Dashboard} />
+      <Route path={"/instances"} component={Instances} />
+      <Route path={"/contacts"} component={Contacts} />
+      <Route path={"/campaigns"} component={Campaigns} />
+      <Route path={"/auto-responses"} component={AutoResponses} />
+      <Route path={"/chatbots"} component={Chatbots} />
+      <Route path={"/files"} component={FileManager} />
+      <Route path={"/templates"} component={Templates} />
+      <Route path={"/api-management"} component={APIManagement} />
       <Route path={"/404"} component={NotFound} />
       {/* Final fallback route */}
       <Route component={NotFound} />
