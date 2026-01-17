@@ -90,7 +90,7 @@ export async function processIncomingMessage(
     }
 
     // Enviar respuesta automática
-    const result = await sendMessage(instanceId, fromPhoneNumber, match.response);
+    const result = await sendMessage(String(instanceId), fromPhoneNumber, match.response);
 
     if (result.success) {
       // Registrar el mensaje de respuesta en la base de datos

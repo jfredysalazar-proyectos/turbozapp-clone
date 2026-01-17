@@ -1,221 +1,379 @@
-import * as qrcode from 'qrcode';
-import { updateWhatsappInstance, getWhatsappInstanceById } from './db';
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
 
-// Tipos simples para las instancias
-interface WhatsAppClientInstance {
-  id: number;
+// Tipos para instancias
+interface WhatsAppInstance {
+  id: string;
+  phoneNumber?: string;
   status: 'disconnected' | 'connecting' | 'connected' | 'error' | 'qr_ready';
   qrCode?: string;
-  phoneNumber?: string;
-  errorMessage?: string;
+  client?: any;
   createdAt: Date;
+  updatedAt: Date;
 }
 
-// Almacenar instancias en memoria (en producción usar Redis)
-const clientInstances = new Map<number, WhatsAppClientInstance>();
+// Obtener directorio actual
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Almacenamiento en memoria para instancias
+const instancesStore = new Map<string, WhatsAppInstance>();
+
+// Importar whatsapp-web.js de forma dinámica
+let Client: any;
+let LocalAuth: any;
+
+async function initializeWhatsAppLib() {
+  try {
+    // Intentar importar whatsapp-web.js
+    const wweb = await import('whatsapp-web.js');
+    Client = wweb.Client;
+    LocalAuth = wweb.LocalAuth;
+    console.log('[WhatsApp] whatsapp-web.js library loaded successfully');
+    return true;
+  } catch (error) {
+    console.error('[WhatsApp] Error loading whatsapp-web.js:', error);
+    return false;
+  }
+}
+
+// Inicializar la librería al cargar el módulo
+let libReady = false;
+initializeWhatsAppLib().then(ready => {
+  libReady = ready;
+});
 
 /**
- * Inicializar una instancia de WhatsApp
- * En producción, esto se integraría con whatsapp-web.js
+ * Genera un ID único para la instancia
  */
-export async function initializeWhatsAppInstance(instanceId: number, userId: number) {
+function generateInstanceId(): string {
+  return `inst_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+}
+
+/**
+ * Obtiene la ruta de sesión para una instancia
+ */
+function getSessionPath(instanceId: string): string {
+  return path.join(__dirname, '..', 'sessions', instanceId);
+}
+
+/**
+ * Crea una nueva instancia de WhatsApp
+ */
+export async function createWhatsAppInstance(userId: number, name: string): Promise<{
+  success: boolean;
+  instance?: WhatsAppInstance;
+  error?: string;
+}> {
+  if (!libReady) {
+    return { success: false, error: 'WhatsApp library not ready' };
+  }
+
   try {
-    // Verificar si ya existe una instancia
-    if (clientInstances.has(instanceId)) {
-      const existing = clientInstances.get(instanceId);
-      if (existing?.status === 'connected') {
-        return { success: true, message: 'Instance already initialized' };
+    const instanceId = generateInstanceId();
+    const sessionPath = getSessionPath(instanceId);
+
+    // Crear directorio de sesión
+    if (!fs.existsSync(sessionPath)) {
+      fs.mkdirSync(sessionPath, { recursive: true });
+    }
+
+    // Crear cliente de WhatsApp
+    const client = new Client({
+      authStrategy: new LocalAuth({ clientId: instanceId }),
+      puppeteer: {
+        headless: true,
+        args: ['--no-sandbox', '--disable-setuid-sandbox'],
+      },
+    });
+
+    // Manejar evento de QR
+    client.on('qr', (qr: string) => {
+      console.log(`[WhatsApp] QR code generated for instance ${instanceId}`);
+      const instance = instancesStore.get(instanceId);
+      if (instance) {
+        instance.qrCode = qr;
+        instance.status = 'qr_ready';
+        instance.updatedAt = new Date();
       }
-    }
+    });
 
-    // Crear instancia simulada (en producción, aquí se usaría whatsapp-web.js)
-    const instance: WhatsAppClientInstance = {
+    // Manejar evento de listo
+    client.on('ready', () => {
+      console.log(`[WhatsApp] Instance ${instanceId} is ready`);
+      const instance = instancesStore.get(instanceId);
+      if (instance) {
+        instance.status = 'connected';
+        instance.updatedAt = new Date();
+        
+        // Obtener información del usuario
+        client.getMe().then((me: any) => {
+          instance.phoneNumber = me.number;
+          console.log(`[WhatsApp] Instance ${instanceId} connected with phone: ${me.number}`);
+        }).catch((err: any) => {
+          console.error(`[WhatsApp] Error getting phone number for ${instanceId}:`, err);
+        });
+      }
+    });
+
+    // Manejar evento de autenticación fallida
+    client.on('auth_failure', (msg: string) => {
+      console.error(`[WhatsApp] Auth failure for instance ${instanceId}:`, msg);
+      const instance = instancesStore.get(instanceId);
+      if (instance) {
+        instance.status = 'error';
+        instance.updatedAt = new Date();
+      }
+    });
+
+    // Manejar evento de desconexión
+    client.on('disconnected', (reason: string) => {
+      console.log(`[WhatsApp] Instance ${instanceId} disconnected:`, reason);
+      const instance = instancesStore.get(instanceId);
+      if (instance) {
+        instance.status = 'disconnected';
+        instance.updatedAt = new Date();
+      }
+    });
+
+    // Manejar errores
+    client.on('error', (error: any) => {
+      console.error(`[WhatsApp] Error in instance ${instanceId}:`, error);
+      const instance = instancesStore.get(instanceId);
+      if (instance) {
+        instance.status = 'error';
+        instance.updatedAt = new Date();
+      }
+    });
+
+    // Crear instancia en memoria
+    const instance: WhatsAppInstance = {
       id: instanceId,
-      status: 'qr_ready',
+      status: 'connecting',
+      client,
       createdAt: new Date(),
+      updatedAt: new Date(),
     };
 
-    // Generar QR simulado con qrcode
-    const qrData = `https://turbozapp.local/qr/${instanceId}?timestamp=${Date.now()}`;
-    let qrCodeDataUrl = '';
+    instancesStore.set(instanceId, instance);
 
-    try {
-      qrCodeDataUrl = await qrcode.toDataURL(qrData);
-    } catch (qrError) {
-      console.warn('[WhatsApp] Error generating QR code, using fallback:', qrError);
-      // Fallback: usar un QR simulado en texto
-      qrCodeDataUrl = `data:text/plain;base64,${Buffer.from(qrData).toString('base64')}`;
-    }
+    // Inicializar cliente
+    await client.initialize();
 
-    clientInstances.set(instanceId, instance);
-
-    // Guardar QR en la base de datos
-    await updateWhatsappInstance(instanceId, {
-      qrCode: qrCodeDataUrl,
-      status: 'qr_ready',
-    });
-
-    instance.qrCode = qrCodeDataUrl;
-
-    console.log(`[WhatsApp] Instance ${instanceId} initialized with QR code`);
-
+    return { success: true, instance };
+  } catch (error) {
+    console.error('[WhatsApp] Error creating instance:', error);
     return { 
-      success: true, 
-      message: 'Instance initialization started',
-      qrCode: qrCodeDataUrl,
-      status: 'qr_ready'
+      success: false, 
+      error: error instanceof Error ? error.message : 'Unknown error' 
     };
-  } catch (error) {
-    console.error(`[WhatsApp] Error initializing instance ${instanceId}:`, error);
-
-    await updateWhatsappInstance(instanceId, {
-      status: 'error',
-      errorMessage: error instanceof Error ? error.message : 'Unknown error',
-    });
-
-    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
   }
 }
 
 /**
- * Obtener instancia de cliente
+ * Obtiene una instancia por ID
  */
-export async function getClientInstance(instanceId: number) {
-  return clientInstances.get(instanceId) || null;
+export async function getInstanceById(instanceId: string): Promise<WhatsAppInstance | null> {
+  return instancesStore.get(instanceId) || null;
 }
 
 /**
- * Enviar mensaje de texto
+ * Obtiene todas las instancias
  */
-export async function sendMessage(instanceId: number, phoneNumber: string, message: string) {
-  try {
-    const instance = await getClientInstance(instanceId);
-    if (!instance || instance.status !== 'connected') {
-      return { success: false, error: 'Client not initialized or not ready' };
-    }
-
-    // En producción, aquí se enviaría el mensaje real a través de whatsapp-web.js
-    console.log(`[WhatsApp] Sending message to ${phoneNumber}: ${message}`);
-
-    return { success: true, messageId: `msg_${Date.now()}` };
-  } catch (error) {
-    console.error(`[WhatsApp] Error sending message from instance ${instanceId}:`, error);
-    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
-  }
+export async function getAllInstances(): Promise<WhatsAppInstance[]> {
+  return Array.from(instancesStore.values());
 }
 
 /**
- * Enviar mensaje con multimedia
+ * Obtiene el código QR de una instancia
  */
-export async function sendMediaMessage(
-  instanceId: number,
-  phoneNumber: string,
-  mediaUrl: string,
-  caption?: string
-) {
-  try {
-    const instance = await getClientInstance(instanceId);
-    if (!instance || instance.status !== 'connected') {
-      return { success: false, error: 'Client not initialized or not ready' };
-    }
-
-    console.log(`[WhatsApp] Sending media to ${phoneNumber}: ${mediaUrl}`);
-
-    return { success: true, messageId: `msg_${Date.now()}` };
-  } catch (error) {
-    console.error(`[WhatsApp] Error sending media from instance ${instanceId}:`, error);
-    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
-  }
+export async function getInstanceQR(instanceId: string): Promise<string | null> {
+  const instance = instancesStore.get(instanceId);
+  return instance?.qrCode || null;
 }
 
 /**
- * Desconectar una instancia
+ * Obtiene el estado de una instancia
  */
-export async function disconnectInstance(instanceId: number) {
-  try {
-    clientInstances.delete(instanceId);
-
-    await updateWhatsappInstance(instanceId, {
-      status: 'disconnected',
-      errorMessage: null,
-    });
-
-    console.log(`[WhatsApp] Instance ${instanceId} disconnected`);
-
-    return { success: true, message: 'Instance disconnected' };
-  } catch (error) {
-    console.error(`[WhatsApp] Error disconnecting instance ${instanceId}:`, error);
-    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
-  }
+export async function getInstanceStatus(instanceId: string): Promise<string | null> {
+  const instance = instancesStore.get(instanceId);
+  return instance?.status || null;
 }
 
 /**
- * Obtener estado de una instancia
+ * Envía un mensaje desde una instancia
  */
-export async function getInstanceStatus(instanceId: number) {
+export async function sendMessage(
+  instanceId: string,
+  to: string,
+  message: string
+): Promise<{ success: boolean; messageId?: string; error?: string }> {
   try {
-    const dbInstance = await getWhatsappInstanceById(instanceId);
-    if (!dbInstance) {
-      return { success: false, error: 'Instance not found' };
-    }
+    const instance = instancesStore.get(instanceId);
 
-    const clientInstance = clientInstances.get(instanceId);
-
-    return {
-      success: true,
-      status: dbInstance.status,
-      phoneNumber: dbInstance.phoneNumber,
-      qrCode: dbInstance.qrCode,
-      isReady: clientInstance?.status === 'connected',
-      lastActivity: dbInstance.lastActivity,
-      errorMessage: dbInstance.errorMessage,
-    };
-  } catch (error) {
-    console.error(`[WhatsApp] Error getting instance status ${instanceId}:`, error);
-    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
-  }
-}
-
-/**
- * Simular conexión exitosa de una instancia (para pruebas)
- */
-export async function simulateInstanceConnection(instanceId: number, phoneNumber: string) {
-  try {
-    const instance = clientInstances.get(instanceId);
     if (!instance) {
       return { success: false, error: 'Instance not found' };
     }
 
-    instance.status = 'connected';
-    instance.phoneNumber = phoneNumber;
-    instance.qrCode = undefined;
+    if (instance.status !== 'connected' || !instance.client) {
+      return { success: false, error: 'Instance is not connected' };
+    }
 
-    await updateWhatsappInstance(instanceId, {
-      status: 'connected',
-      phoneNumber: phoneNumber,
-      qrCode: null,
-      errorMessage: null,
-      lastActivity: new Date(),
-    });
+    // Asegurar que el número tiene formato correcto
+    let chatId = to;
+    if (!to.includes('@')) {
+      chatId = `${to}@c.us`;
+    }
 
-    console.log(`[WhatsApp] Instance ${instanceId} simulated connection with ${phoneNumber}`);
-
-    return { success: true, message: 'Instance connected' };
+    const msg = await instance.client.sendMessage(chatId, message);
+    
+    return { 
+      success: true, 
+      messageId: msg.id.id 
+    };
   } catch (error) {
-    console.error(`[WhatsApp] Error simulating connection for instance ${instanceId}:`, error);
-    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+    console.error(`[WhatsApp] Error sending message from instance ${instanceId}:`, error);
+    return { 
+      success: false, 
+      error: error instanceof Error ? error.message : 'Unknown error' 
+    };
   }
 }
 
 /**
- * Reinicializar todas las instancias al iniciar el servidor
+ * Envía un mensaje con multimedia
+ */
+export async function sendMediaMessage(
+  instanceId: string,
+  to: string,
+  mediaUrl: string,
+  caption?: string
+): Promise<{ success: boolean; messageId?: string; error?: string }> {
+  try {
+    const instance = instancesStore.get(instanceId);
+
+    if (!instance) {
+      return { success: false, error: 'Instance not found' };
+    }
+
+    if (instance.status !== 'connected' || !instance.client) {
+      return { success: false, error: 'Instance is not connected' };
+    }
+
+    // Asegurar que el número tiene formato correcto
+    let chatId = to;
+    if (!to.includes('@')) {
+      chatId = `${to}@c.us`;
+    }
+
+    const MessageMedia = (await import('whatsapp-web.js')).MessageMedia;
+    const media = await MessageMedia.fromUrl(mediaUrl);
+    const msg = await instance.client.sendMessage(chatId, media, { caption });
+
+    return { 
+      success: true, 
+      messageId: msg.id.id 
+    };
+  } catch (error) {
+    console.error(`[WhatsApp] Error sending media from instance ${instanceId}:`, error);
+    return { 
+      success: false, 
+      error: error instanceof Error ? error.message : 'Unknown error' 
+    };
+  }
+}
+
+/**
+ * Desconecta una instancia
+ */
+export async function disconnectInstance(instanceId: string): Promise<{
+  success: boolean;
+  error?: string;
+}> {
+  try {
+    const instance = instancesStore.get(instanceId);
+
+    if (!instance) {
+      return { success: false, error: 'Instance not found' };
+    }
+
+    if (instance.client) {
+      await instance.client.destroy();
+    }
+
+    instancesStore.delete(instanceId);
+
+    // Limpiar archivos de sesión
+    const sessionPath = getSessionPath(instanceId);
+    if (fs.existsSync(sessionPath)) {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
+
+    console.log(`[WhatsApp] Instance ${instanceId} disconnected`);
+
+    return { success: true };
+  } catch (error) {
+    console.error(`[WhatsApp] Error disconnecting instance ${instanceId}:`, error);
+    return { 
+      success: false, 
+      error: error instanceof Error ? error.message : 'Unknown error' 
+    };
+  }
+}
+
+/**
+ * Obtiene estadísticas de una instancia
+ */
+export async function getInstanceStats(instanceId: string): Promise<{
+  messagesSent: number;
+  messagesReceived: number;
+  chatsCount: number;
+} | null> {
+  try {
+    const instance = instancesStore.get(instanceId);
+
+    if (!instance || !instance.client || instance.status !== 'connected') {
+      return null;
+    }
+
+    const chats = await instance.client.getChats();
+    
+    return {
+      messagesSent: 0,
+      messagesReceived: 0,
+      chatsCount: chats.length,
+    };
+  } catch (error) {
+    console.error(`[WhatsApp] Error getting stats for instance ${instanceId}:`, error);
+    return null;
+  }
+}
+
+/**
+ * Reinicializa todas las instancias activas
  */
 export async function reinitializeAllInstances() {
   try {
     console.log('[WhatsApp] Reinitializing all instances...');
-    // En producción, cargar instancias activas de la base de datos
-    // y reinicializarlas
+    
+    // Obtener todas las carpetas de sesión
+    const sessionsDir = path.join(__dirname, '..', 'sessions');
+    
+    if (fs.existsSync(sessionsDir)) {
+      const sessionDirs = fs.readdirSync(sessionsDir);
+      
+      for (const sessionId of sessionDirs) {
+        try {
+          await createWhatsAppInstance(0, `Restored Instance ${sessionId}`);
+        } catch (error) {
+          console.error(`[WhatsApp] Error reinitializing session ${sessionId}:`, error);
+        }
+      }
+    }
   } catch (error) {
     console.error('[WhatsApp] Error reinitializing instances:', error);
   }
 }
+
+export type { WhatsAppInstance };

@@ -7,7 +7,7 @@ import {
   updateWhatsappInstance,
 } from '../db';
 import {
-  initializeWhatsAppInstance,
+  createWhatsAppInstance,
   getInstanceStatus,
   disconnectInstance,
   sendMessage,
@@ -37,7 +37,7 @@ export const whatsappRouter = router({
 
         if (newInstance) {
           // Inicializar la instancia de WhatsApp
-          await initializeWhatsAppInstance(newInstance.id, ctx.user.id);
+          await createWhatsAppInstance(ctx.user.id, input.instanceName);
         }
 
         return {
@@ -75,7 +75,7 @@ export const whatsappRouter = router({
           throw new Error('Instance not found or unauthorized');
         }
 
-        const status = await getInstanceStatus(input.instanceId);
+        const status = await getInstanceStatus(instance.instanceId);
         return status;
       } catch (error) {
         console.error('Error getting instance status:', error);
@@ -96,7 +96,7 @@ export const whatsappRouter = router({
           throw new Error('Instance not found or unauthorized');
         }
 
-        const result = await disconnectInstance(input.instanceId);
+        const result = await disconnectInstance(instance.instanceId);
         return result;
       } catch (error) {
         console.error('Error disconnecting instance:', error);
@@ -119,7 +119,7 @@ export const whatsappRouter = router({
           throw new Error('Instance not found or unauthorized');
         }
 
-        const result = await sendMessage(input.instanceId, input.phoneNumber, input.message);
+        const result = await sendMessage(instance.instanceId, input.phoneNumber, input.message);
         return result;
       } catch (error) {
         console.error('Error sending message:', error);
