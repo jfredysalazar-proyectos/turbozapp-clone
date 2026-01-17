@@ -1,0 +1,9 @@
+{
+  "query": "ALTER TABLE whatsapp_instances MODIFY COLUMN status ENUM('disconnected', 'connecting', 'connected', 'error', 'qr_ready') DEFAULT 'disconnected' NOT NULL;",
+  "command": "mysql --batch --raw --column-names --default-character-set=utf8mb4 --host gateway03.us-east-1.prod.aws.tidbcloud.com --port 4000 --user 49ycgVBzLwSXgvR.root --database aznRESaSCAvoLRb4uocvva --execute ALTER TABLE whatsapp_instances MODIFY COLUMN status ENUM('disconnected', 'connecting', 'connected', 'error', 'qr_ready') DEFAULT 'disconnected' NOT NULL;",
+  "rows": [],
+  "messages": [],
+  "stdout": "",
+  "stderr": "",
+  "execution_time_ms": 568
+}

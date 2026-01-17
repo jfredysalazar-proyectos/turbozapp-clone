@@ -4,10 +4,11 @@ import { updateWhatsappInstance, getWhatsappInstanceById } from './db';
 // Tipos simples para las instancias
 interface WhatsAppClientInstance {
   id: number;
-  status: 'disconnected' | 'connecting' | 'connected' | 'error';
+  status: 'disconnected' | 'connecting' | 'connected' | 'error' | 'qr_ready';
   qrCode?: string;
   phoneNumber?: string;
   errorMessage?: string;
+  createdAt: Date;
 }
 
 // Almacenar instancias en memoria (en producción usar Redis)
@@ -30,26 +31,40 @@ export async function initializeWhatsAppInstance(instanceId: number, userId: num
     // Crear instancia simulada (en producción, aquí se usaría whatsapp-web.js)
     const instance: WhatsAppClientInstance = {
       id: instanceId,
-      status: 'connecting',
+      status: 'qr_ready',
+      createdAt: new Date(),
     };
 
-    clientInstances.set(instanceId, instance);
+    // Generar QR simulado con qrcode
+    const qrData = `https://turbozapp.local/qr/${instanceId}?timestamp=${Date.now()}`;
+    let qrCodeDataUrl = '';
 
-    // Generar QR simulado
-    const qrData = `whatsapp_instance_${instanceId}_${Date.now()}`;
-    const qrCodeDataUrl = await qrcode.toDataURL(qrData);
+    try {
+      qrCodeDataUrl = await qrcode.toDataURL(qrData);
+    } catch (qrError) {
+      console.warn('[WhatsApp] Error generating QR code, using fallback:', qrError);
+      // Fallback: usar un QR simulado en texto
+      qrCodeDataUrl = `data:text/plain;base64,${Buffer.from(qrData).toString('base64')}`;
+    }
+
+    clientInstances.set(instanceId, instance);
 
     // Guardar QR en la base de datos
     await updateWhatsappInstance(instanceId, {
       qrCode: qrCodeDataUrl,
-      status: 'connecting',
+      status: 'qr_ready',
     });
 
     instance.qrCode = qrCodeDataUrl;
 
     console.log(`[WhatsApp] Instance ${instanceId} initialized with QR code`);
 
-    return { success: true, message: 'Instance initialization started' };
+    return { 
+      success: true, 
+      message: 'Instance initialization started',
+      qrCode: qrCodeDataUrl,
+      status: 'qr_ready'
+    };
   } catch (error) {
     console.error(`[WhatsApp] Error initializing instance ${instanceId}:`, error);
 

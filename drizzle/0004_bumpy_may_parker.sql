@@ -1,0 +1,1 @@
+ALTER TABLE `whatsapp_instances` MODIFY COLUMN `status` enum('disconnected','connecting','connected','error','qr_ready') NOT NULL DEFAULT 'disconnected';

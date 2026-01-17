@@ -40,7 +40,7 @@ export const whatsappInstances = mysqlTable("whatsapp_instances", {
   instanceName: varchar("instanceName", { length: 255 }).notNull(),
   instanceId: varchar("instanceId", { length: 255 }).notNull().unique(),
   phoneNumber: varchar("phoneNumber", { length: 20 }),
-  status: mysqlEnum("status", ["disconnected", "connecting", "connected", "error"]).default("disconnected").notNull(),
+  status: mysqlEnum("status", ["disconnected", "connecting", "connected", "error", "qr_ready"]).default("disconnected").notNull(),
   sessionData: longtext("sessionData"), // Almacena datos de sesión encriptados
   qrCode: longtext("qrCode"), // Almacena el código QR en base64
   lastActivity: timestamp("lastActivity"),
